@@ -7,6 +7,10 @@ import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.sqs.model.QueueDoesNotExistException;
 import software.amazon.awssdk.services.sqs.model.SqsException;
+import software.amazon.awssdk.services.sts.model.StsException;
+
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,9 +25,30 @@ public class SqsErrorsTest {
     }
 
     @Test
-    void clientSideFailuresAreRetriable() {
-        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Unable to execute HTTP request")));
+    void networkFailuresAndTimeoutsAreRetriable() {
+        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Unable to execute HTTP request", new ConnectException("Connection refused"))));
+        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Unable to execute HTTP request", new UnknownHostException("sqs.eu-west-1.amazonaws.com"))));
         assertTrue(SqsErrors.isRetriable(ApiCallTimeoutException.create(1000)));
+        // A credential refresh that couldn't reach STS.
+        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Unable to load credentials",
+                SdkClientException.create("Unable to execute HTTP request", new ConnectException("sts")))));
+    }
+
+    @Test
+    void missingCredentialsAreNotRetriable() {
+        // The default chain found no base credentials: no network cause, so retrying won't help.
+        assertFalse(SqsErrors.isRetriable(SdkClientException.create(
+                "Unable to load credentials from any of the providers in the chain AwsCredentialsProviderChain")));
+    }
+
+    @Test
+    void serviceErrorsUnderAClientFailureCountAsThemselves() {
+        StsException throttled = (StsException) StsException.builder().statusCode(400)
+                .awsErrorDetails(AwsErrorDetails.builder().errorCode("Throttling").build()).build();
+        StsException denied = (StsException) StsException.builder().statusCode(403)
+                .awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDenied").build()).build();
+        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Unable to load credentials", throttled)));
+        assertFalse(SqsErrors.isRetriable(SdkClientException.create("Unable to load credentials", denied)));
     }
 
     @Test
@@ -32,6 +57,7 @@ public class SqsErrorsTest {
         assertTrue(SqsErrors.isRetriable(serviceError(503, "ServiceUnavailable")));
         assertTrue(SqsErrors.isRetriable(serviceError(400, "ThrottlingException")));
         assertTrue(SqsErrors.isRetriable(serviceError(429, "TooManyRequests")));
+        assertTrue(SqsErrors.isRetriable(serviceError(400, "KmsThrottled")));
     }
 
     @Test

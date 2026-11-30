@@ -7,6 +7,7 @@ import org.apache.kafka.connect.sink.SinkTaskContext;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.core.exception.SdkClientException;
 
+import java.net.ConnectException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -52,7 +53,7 @@ public class SqsRetriableErrorsTaskTest {
     void sinkTurnsTransientSendErrorIntoRetriableException() {
         SqsClient client = mock(SqsClient.class);
         SinkTaskContext context = mock(SinkTaskContext.class);
-        SdkClientException cause = SdkClientException.create("Unable to execute HTTP request");
+        SdkClientException cause = SdkClientException.create("Unable to execute HTTP request", new ConnectException("Connection refused"));
         when(client.send(anyString(), anyString(), anyString(), anyString(), any())).thenThrow(cause);
 
         RetriableException e = assertThrows(RetriableException.class,
@@ -87,7 +88,7 @@ public class SqsRetriableErrorsTaskTest {
     @Test
     void sourceTurnsTransientReceiveErrorIntoRetriableException() {
         SqsClient client = mock(SqsClient.class);
-        SdkClientException cause = SdkClientException.create("Unable to execute HTTP request");
+        SdkClientException cause = SdkClientException.create("Unable to execute HTTP request", new ConnectException("Connection refused"));
         when(client.receive(anyString(), anyInt(), anyInt(), anyBoolean(), any())).thenThrow(cause);
 
         RetriableException e = assertThrows(RetriableException.class, () -> sourceTask(client).poll());
