@@ -6,6 +6,7 @@ import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.ApiCallAttemptTimeoutException;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.exception.SdkServiceException;
 
 /**
  * Decides which AWS SDK failures are transient, so the tasks can hand them to Kafka Connect as
@@ -19,6 +20,9 @@ final class SqsErrors {
   /** KMS throttling on an encrypted queue: transient, but not among the SDK's throttling codes. */
   private static final String KMS_THROTTLED = "KmsThrottled";
 
+  /** How the SDK's default credential chain words its failure when no provider supplied credentials. */
+  private static final String CREDENTIAL_CHAIN_FAILURE = "Unable to load credentials";
+
   private SqsErrors() {
   }
 
@@ -29,8 +33,8 @@ final class SqsErrors {
    * missing queue, or a client-side failure with no network cause, such as no credentials at all.
    */
   static boolean isRetriable(Throwable e) {
-    if (e instanceof AwsServiceException) {
-      return isRetriableResponse((AwsServiceException) e);
+    if (e instanceof SdkServiceException) {
+      return isRetriableResponse((SdkServiceException) e);
     }
     if (!(e instanceof SdkClientException)) {
       return false;
@@ -43,8 +47,8 @@ final class SqsErrors {
           || cause instanceof IOException) {
         return true;
       }
-      if (cause instanceof AwsServiceException) {
-        return isRetriableResponse((AwsServiceException) cause);
+      if (cause instanceof SdkServiceException) {
+        return isRetriableResponse((SdkServiceException) cause);
       }
       if (cause.getCause() == cause) {
         break;
@@ -53,9 +57,32 @@ final class SqsErrors {
     return false;
   }
 
-  private static boolean isRetriableResponse(AwsServiceException e) {
-    return e.isThrottlingException()
-        || (e.awsErrorDetails() != null && KMS_THROTTLED.equals(e.awsErrorDetails().errorCode()))
-        || e.statusCode() >= 500;
+  /**
+   * The credential chain found no credentials. It keeps only its providers' messages, so this
+   * looks the same whether the credentials are missing or a provider's endpoint (instance or
+   * container metadata, STS) was briefly unreachable; see {@link SqsRetryPolicy}.
+   */
+  static boolean isCredentialChainFailure(Throwable e) {
+    for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+      if (cause instanceof SdkClientException && cause.getMessage() != null
+          && cause.getMessage().startsWith(CREDENTIAL_CHAIN_FAILURE)) {
+        return true;
+      }
+      if (cause.getCause() == cause) {
+        break;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Throttling, KMS throttling and 5xx. Also covers plain service responses that aren't AWS
+   * service errors, such as a container metadata endpoint's 503 during a credential refresh.
+   */
+  private static boolean isRetriableResponse(SdkServiceException e) {
+    boolean kmsThrottled = e instanceof AwsServiceException
+        && ((AwsServiceException) e).awsErrorDetails() != null
+        && KMS_THROTTLED.equals(((AwsServiceException) e).awsErrorDetails().errorCode());
+    return e.isThrottlingException() || kmsThrottled || e.statusCode() >= 500;
   }
 }

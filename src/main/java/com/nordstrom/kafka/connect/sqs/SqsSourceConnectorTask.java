@@ -45,6 +45,7 @@ public class SqsSourceConnectorTask extends SourceTask {
     SqsClient client;
     SqsSourceConnectorConfig config;
     long retryBackoffMs = SqsErrors.RETRY_BACKOFF_MS;
+    SqsRetryPolicy retryPolicy = new SqsRetryPolicy();
 
     /*
      * (non-Javadoc)
@@ -127,8 +128,9 @@ public class SqsSourceConnectorTask extends SourceTask {
                     config.getWaitTimeSeconds(),
                     config.getMessageAttributesEnabled(),
                     config.getMessageAttributesList());
+            retryPolicy.succeeded();
         } catch (RuntimeException e) {
-            if (!SqsErrors.isRetriable(e)) {
+            if (!retryPolicy.shouldRetry(e)) {
                 throw e;
             }
             // Kafka Connect calls poll() again straight away, so back off here to avoid a hot loop.

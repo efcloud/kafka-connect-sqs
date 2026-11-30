@@ -40,6 +40,7 @@ public class SqsSinkConnectorTask extends SinkTask {
 
   SqsClient client ;
   SqsSinkConnectorConfig config ;
+  SqsRetryPolicy retryPolicy = new SqsRetryPolicy() ;
 
   // Used to serialize Struct objects to JSON
   // This is needed when the value.converter is set to Protobuf, Avro or any other non-String format
@@ -143,8 +144,9 @@ public class SqsSinkConnectorTask extends SinkTask {
         final String sid ;
         try {
           sid = client.send( config.getQueueUrl(), body, gid, mid, messageAttributes ) ;
+          retryPolicy.succeeded() ;
         } catch ( final RuntimeException e ) {
-          if ( !SqsErrors.isRetriable( e ) ) {
+          if ( !retryPolicy.shouldRetry( e ) ) {
             throw e ;
           }
           // Kafka Connect redelivers the whole batch after the timeout, so records of this batch

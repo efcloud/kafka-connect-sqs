@@ -5,6 +5,7 @@ import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.exception.SdkServiceException;
 import software.amazon.awssdk.services.sqs.model.QueueDoesNotExistException;
 import software.amazon.awssdk.services.sqs.model.SqsException;
 import software.amazon.awssdk.services.sts.model.StsException;
@@ -65,5 +66,21 @@ public class SqsErrorsTest {
         assertFalse(SqsErrors.isRetriable(serviceError(403, "AccessDenied")));
         assertFalse(SqsErrors.isRetriable(QueueDoesNotExistException.builder().statusCode(400).build()));
         assertFalse(SqsErrors.isRetriable(new IllegalArgumentException("bad url")));
+    }
+
+    @Test
+    void plainServiceResponsesUseTheirStatus() {
+        // A container metadata endpoint's 503 during a credential refresh is not an AWS service error.
+        SdkServiceException unavailable = SdkServiceException.builder().statusCode(503).build();
+        SdkServiceException forbidden = SdkServiceException.builder().statusCode(403).build();
+        assertTrue(SqsErrors.isRetriable(SdkClientException.create("Failed to load credentials from metadata service", unavailable)));
+        assertFalse(SqsErrors.isRetriable(SdkClientException.create("Failed to load credentials from metadata service", forbidden)));
+    }
+
+    @Test
+    void credentialChainFailuresAreRecognised() {
+        assertTrue(SqsErrors.isCredentialChainFailure(SdkClientException.create(
+                "Unable to load credentials from any of the providers in the chain AwsCredentialsProviderChain")));
+        assertFalse(SqsErrors.isCredentialChainFailure(SdkClientException.create("Unable to execute HTTP request")));
     }
 }
