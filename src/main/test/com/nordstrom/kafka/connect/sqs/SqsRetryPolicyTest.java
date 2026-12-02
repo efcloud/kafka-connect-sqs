@@ -26,6 +26,18 @@ public class SqsRetryPolicyTest {
     }
 
     @Test
+    void theWindowWorksWhenTheClockIsNegative() {
+        // A monotonic clock has an arbitrary origin, so its readings can be negative.
+        AtomicLong now = new AtomicLong(-SqsRetryPolicy.CREDENTIAL_RETRY_WINDOW_MS * 3);
+        SqsRetryPolicy policy = new SqsRetryPolicy(now::get);
+        assertTrue(policy.shouldRetry(NO_CREDENTIALS));
+        now.addAndGet(SqsRetryPolicy.CREDENTIAL_RETRY_WINDOW_MS - 1);
+        assertTrue(policy.shouldRetry(NO_CREDENTIALS));
+        now.addAndGet(1);
+        assertFalse(policy.shouldRetry(NO_CREDENTIALS));
+    }
+
+    @Test
     void aSuccessStartsANewWindow() {
         AtomicLong now = new AtomicLong(1_000);
         SqsRetryPolicy policy = new SqsRetryPolicy(now::get);
